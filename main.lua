@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
@@ -35,6 +36,8 @@ local State = {
     Connections = {},
     ESPObjects = {},
     Friends = {},
+    VisCache = {},
+    TeamCache = {},
     MenuDrawings = {},
     Hooks = {},
     DraggingMenu = false,
@@ -42,6 +45,27 @@ local State = {
     DraggingSlider = nil,
     MenuPos = Vector2.new(60, 120),
     MenuSize = Vector2.new(310, 355),
+    OrigLighting = {
+        GlobalShadows = Lighting.GlobalShadows,
+        EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+        EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+    },
+    OrigPostFX = {},
+    OrigAtmosphere = {},
+    OrigClouds = {},
+    OrigParticles = {},
+    OrigLightShadows = {},
+    OrigPartShadows = {},
+    OrigMeshLOD = {},
+    OrigAccTrans = {},
+    OrigPlayerLights = {},
+    OrigBillboards = {},
+    OrigHighlights = {},
+    OrigFoliageDisabled = nil,
+    TrackedLights = {},
+    TrackedDecals = {},
+    LastCullTime = 0,
+    LastAvatarCullTime = 0,
 }
 
 local Config = {
@@ -79,6 +103,20 @@ local Config = {
         SkeletonThickness = 1.2,
         Transparency = 1,
     },
+    Optimize = {
+        CullFarAvatars = false,
+        StripPlayerFX = false,
+        HideNameTags = false,
+        HideGroupGlow = false,
+        StopFoliageWind = false,
+        CullLights = false,
+        CullDecals = false,
+        PerfMeshLOD = false,
+        DisableShadows = false,
+        DisablePostFX = false,
+        ReduceReflections = false,
+        ThrottleESPRays = true,
+    },
 }
 
 local TARGET_PARTS = { "Head", "UpperTorso", "HumanoidRootPart", "Nearest", "Random" }
@@ -96,6 +134,462 @@ end
 
 AddConnection(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
     Camera = Workspace.CurrentCamera
+end)
+
+local function IsPostFX(inst)
+    return inst:IsA("BloomEffect")
+        or inst:IsA("BlurEffect")
+        or inst:IsA("DepthOfFieldEffect")
+        or inst:IsA("SunRaysEffect")
+end
+
+local function IsParticleObj(inst)
+    return inst:IsA("ParticleEmitter")
+        or inst:IsA("Trail")
+        or inst:IsA("Beam")
+        or inst:IsA("Fire")
+        or inst:IsA("Smoke")
+        or inst:IsA("Sparkles")
+end
+
+local function ApplyFoliageWind(disabled)
+    pcall(function()
+        local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+        local client = ps and ps:FindFirstChild("Client")
+        local world = client and client:FindFirstChild("World")
+        local fw = world and world:FindFirstChild("FoliageWind")
+        if fw and fw:IsA("LocalScript") then
+            if State.OrigFoliageDisabled == nil then
+                State.OrigFoliageDisabled = fw.Disabled
+            end
+            fw.Disabled = disabled and true or State.OrigFoliageDisabled
+        end
+    end)
+end
+
+local function ApplyGroupGlow(hidden)
+    local gh = Workspace:FindFirstChild("GroupHighlights")
+    if gh then
+        for _, inst in ipairs(gh:GetChildren()) do
+            if inst:IsA("Highlight") then
+                if hidden then
+                    if State.OrigHighlights[inst] == nil then
+                        State.OrigHighlights[inst] = inst.Enabled
+                    end
+                    inst.Enabled = false
+                elseif State.OrigHighlights[inst] ~= nil then
+                    inst.Enabled = State.OrigHighlights[inst]
+                end
+            end
+        end
+    end
+end
+
+local function ApplyNameTags(hidden)
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local pnt = pg and pg:FindFirstChild("PlayerNameTags")
+    if pnt then
+        for _, inst in ipairs(pnt:GetDescendants()) do
+            if inst:IsA("BillboardGui") then
+                if hidden then
+                    if State.OrigBillboards[inst] == nil then
+                        State.OrigBillboards[inst] = inst.Enabled
+                    end
+                    inst.Enabled = false
+                elseif State.OrigBillboards[inst] ~= nil then
+                    inst.Enabled = State.OrigBillboards[inst]
+                end
+            end
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            for _, inst in ipairs(p.Character:GetDescendants()) do
+                if inst:IsA("BillboardGui") then
+                    if hidden then
+                        if State.OrigBillboards[inst] == nil then
+                            State.OrigBillboards[inst] = inst.Enabled
+                        end
+                        inst.Enabled = false
+                    elseif State.OrigBillboards[inst] ~= nil then
+                        inst.Enabled = State.OrigBillboards[inst]
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function SetCharacterFXHidden(char, hidden)
+    for _, inst in ipairs(char:GetDescendants()) do
+        if inst:IsA("BasePart") then
+            if hidden then
+                if State.OrigPartShadows[inst] == nil then
+                    State.OrigPartShadows[inst] = inst.CastShadow
+                end
+                inst.CastShadow = false
+                if inst:FindFirstAncestorOfClass("Accessory") then
+                    if State.OrigAccTrans[inst] == nil then
+                        State.OrigAccTrans[inst] = inst.LocalTransparencyModifier
+                    end
+                    inst.LocalTransparencyModifier = 1
+                end
+            else
+                if State.OrigPartShadows[inst] ~= nil then
+                    inst.CastShadow = State.OrigPartShadows[inst]
+                end
+                if State.OrigAccTrans[inst] ~= nil then
+                    inst.LocalTransparencyModifier = State.OrigAccTrans[inst]
+                end
+            end
+        elseif inst:IsA("Light") then
+            if hidden then
+                if State.OrigPlayerLights[inst] == nil then
+                    State.OrigPlayerLights[inst] = inst.Enabled
+                end
+                inst.Enabled = false
+            elseif State.OrigPlayerLights[inst] ~= nil then
+                inst.Enabled = State.OrigPlayerLights[inst]
+            end
+        elseif IsParticleObj(inst) then
+            if hidden then
+                if State.OrigParticles[inst] == nil then
+                    State.OrigParticles[inst] = inst.Enabled
+                end
+                inst.Enabled = false
+            elseif State.OrigParticles[inst] ~= nil then
+                inst.Enabled = State.OrigParticles[inst]
+            end
+        end
+    end
+end
+
+local function ApplyStripPlayerFXAll()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX)
+        end
+    end
+end
+
+local function RestoreAvatarFX()
+    for part, orig in pairs(State.OrigAccTrans) do
+        if part.Parent then
+            part.LocalTransparencyModifier = orig
+        end
+    end
+    table.clear(State.OrigAccTrans)
+
+    for l, orig in pairs(State.OrigPlayerLights) do
+        if l.Parent then
+            l.Enabled = orig
+        end
+    end
+    table.clear(State.OrigPlayerLights)
+
+    for pe, orig in pairs(State.OrigParticles) do
+        if pe.Parent then
+            pe.Enabled = orig
+        end
+    end
+    table.clear(State.OrigParticles)
+end
+
+local function StepAvatarCull(camPos)
+    local now = os.clock()
+    if (now - State.LastAvatarCullTime) < 0.25 then return end
+    State.LastAvatarCullTime = now
+
+    local maxSq = 100 * 100
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                local d = root.Position - camPos
+                local isFar = (d.X * d.X + d.Y * d.Y + d.Z * d.Z) > maxSq
+                SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX or (Config.Optimize.CullFarAvatars and isFar))
+            end
+        end
+    end
+end
+
+local function ApplyShadows(enabled)
+    pcall(function()
+        Lighting.GlobalShadows = enabled and false or State.OrigLighting.GlobalShadows
+    end)
+    task.spawn(function()
+        local count = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            if State.Unloaded then return end
+            if inst:IsA("Light") then
+                if enabled then
+                    if State.OrigLightShadows[inst] == nil then
+                        State.OrigLightShadows[inst] = inst.Shadows
+                    end
+                    inst.Shadows = false
+                elseif State.OrigLightShadows[inst] ~= nil then
+                    inst.Shadows = State.OrigLightShadows[inst]
+                end
+            elseif inst:IsA("BasePart") then
+                if enabled then
+                    if State.OrigPartShadows[inst] == nil then
+                        State.OrigPartShadows[inst] = inst.CastShadow
+                    end
+                    inst.CastShadow = false
+                elseif State.OrigPartShadows[inst] ~= nil then
+                    inst.CastShadow = State.OrigPartShadows[inst]
+                end
+            end
+            count += 1
+            if count % 1200 == 0 then
+                task.wait()
+            end
+        end
+    end)
+end
+
+local function ApplyMeshLOD(enabled)
+    task.spawn(function()
+        local count = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            if State.Unloaded then return end
+            if inst:IsA("MeshPart") then
+                if enabled then
+                    if State.OrigMeshLOD[inst] == nil then
+                        State.OrigMeshLOD[inst] = inst.RenderFidelity
+                    end
+                    pcall(function()
+                        inst.RenderFidelity = Enum.RenderFidelity.Performance
+                    end)
+                elseif State.OrigMeshLOD[inst] ~= nil then
+                    pcall(function()
+                        inst.RenderFidelity = State.OrigMeshLOD[inst]
+                    end)
+                end
+            end
+            count += 1
+            if count % 800 == 0 then
+                task.wait()
+            end
+        end
+    end)
+end
+
+local function ApplyPostFX(enabled)
+    for _, container in ipairs({ Lighting, Camera }) do
+        if container then
+            for _, child in ipairs(container:GetDescendants()) do
+                if IsPostFX(child) then
+                    if enabled then
+                        if State.OrigPostFX[child] == nil then
+                            State.OrigPostFX[child] = child.Enabled
+                        end
+                        child.Enabled = false
+                    elseif State.OrigPostFX[child] ~= nil then
+                        child.Enabled = State.OrigPostFX[child]
+                    end
+                elseif child:IsA("Atmosphere") then
+                    if enabled then
+                        if not State.OrigAtmosphere[child] then
+                            State.OrigAtmosphere[child] = {
+                                Density = child.Density,
+                                Glare = child.Glare,
+                                Haze = child.Haze,
+                            }
+                        end
+                        child.Density = 0
+                        child.Glare = 0
+                        child.Haze = 0
+                    elseif State.OrigAtmosphere[child] then
+                        local o = State.OrigAtmosphere[child]
+                        child.Density = o.Density
+                        child.Glare = o.Glare
+                        child.Haze = o.Haze
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function ApplyReflections(enabled)
+    pcall(function()
+        if enabled then
+            Lighting.EnvironmentDiffuseScale = 0
+            Lighting.EnvironmentSpecularScale = 0
+        else
+            Lighting.EnvironmentDiffuseScale = State.OrigLighting.EnvironmentDiffuseScale
+            Lighting.EnvironmentSpecularScale = State.OrigLighting.EnvironmentSpecularScale
+        end
+    end)
+    for _, inst in ipairs(Workspace:GetDescendants()) do
+        if inst:IsA("Clouds") then
+            if enabled then
+                if State.OrigClouds[inst] == nil then
+                    State.OrigClouds[inst] = inst.Enabled
+                end
+                inst.Enabled = false
+            elseif State.OrigClouds[inst] ~= nil then
+                inst.Enabled = State.OrigClouds[inst]
+            end
+        end
+    end
+end
+
+local function IndexCullTargets()
+    task.spawn(function()
+        local count = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            if State.Unloaded then return end
+            if inst:IsA("Light") then
+                if State.TrackedLights[inst] == nil then
+                    State.TrackedLights[inst] = inst.Enabled
+                end
+            elseif inst:IsA("Decal") or inst:IsA("Texture") then
+                if State.TrackedDecals[inst] == nil then
+                    State.TrackedDecals[inst] = inst.Transparency
+                end
+            end
+            count += 1
+            if count % 1500 == 0 then
+                task.wait()
+            end
+        end
+    end)
+end
+
+local function RestoreCulledLights()
+    for light, orig in pairs(State.TrackedLights) do
+        if light.Parent then
+            light.Enabled = orig
+        else
+            State.TrackedLights[light] = nil
+        end
+    end
+end
+
+local function RestoreCulledDecals()
+    for decal, orig in pairs(State.TrackedDecals) do
+        if decal.Parent then
+            decal.Transparency = orig
+        else
+            State.TrackedDecals[decal] = nil
+        end
+    end
+end
+
+local function StepDistanceCull(camPos)
+    local now = os.clock()
+    if (now - State.LastCullTime) < 0.35 then return end
+    State.LastCullTime = now
+
+    if Config.Optimize.CullLights then
+        local maxSq = 120 * 120
+        for light, orig in pairs(State.TrackedLights) do
+            local p = light.Parent
+            if p then
+                local pos
+                if p:IsA("BasePart") then
+                    pos = p.Position
+                elseif p:IsA("Attachment") then
+                    pos = p.WorldPosition
+                end
+                if pos then
+                    local d = pos - camPos
+                    light.Enabled = orig and ((d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= maxSq)
+                end
+            else
+                State.TrackedLights[light] = nil
+            end
+        end
+    end
+
+    if Config.Optimize.CullDecals then
+        local maxSq = 120 * 120
+        for decal, orig in pairs(State.TrackedDecals) do
+            local p = decal.Parent
+            if p and p:IsA("BasePart") then
+                local d = p.Position - camPos
+                decal.Transparency = ((d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= maxSq) and orig or 1
+            elseif not p then
+                State.TrackedDecals[decal] = nil
+            end
+        end
+    end
+end
+
+local function ApplyAllOptimizations()
+    ApplyStripPlayerFXAll()
+    ApplyNameTags(Config.Optimize.HideNameTags)
+    ApplyGroupGlow(Config.Optimize.HideGroupGlow)
+    ApplyFoliageWind(Config.Optimize.StopFoliageWind)
+    ApplyShadows(Config.Optimize.DisableShadows)
+    ApplyMeshLOD(Config.Optimize.PerfMeshLOD)
+    ApplyPostFX(Config.Optimize.DisablePostFX)
+    ApplyReflections(Config.Optimize.ReduceReflections)
+    if not Config.Optimize.CullLights then
+        RestoreCulledLights()
+    end
+    if not Config.Optimize.CullDecals then
+        RestoreCulledDecals()
+    end
+end
+
+IndexCullTargets()
+
+AddConnection(Workspace.DescendantAdded, function(inst)
+    if inst:IsA("Light") then
+        if State.TrackedLights[inst] == nil then
+            State.TrackedLights[inst] = inst.Enabled
+        end
+        if Config.Optimize.DisableShadows then
+            if State.OrigLightShadows[inst] == nil then
+                State.OrigLightShadows[inst] = inst.Shadows
+            end
+            inst.Shadows = false
+        end
+    elseif inst:IsA("Decal") or inst:IsA("Texture") then
+        if State.TrackedDecals[inst] == nil then
+            State.TrackedDecals[inst] = inst.Transparency
+        end
+    elseif Config.Optimize.HideGroupGlow and inst:IsA("Highlight") and inst.Parent and inst.Parent.Name == "GroupHighlights" then
+        if State.OrigHighlights[inst] == nil then
+            State.OrigHighlights[inst] = inst.Enabled
+        end
+        inst.Enabled = false
+    elseif Config.Optimize.ReduceReflections and inst:IsA("Clouds") then
+        if State.OrigClouds[inst] == nil then
+            State.OrigClouds[inst] = inst.Enabled
+        end
+        inst.Enabled = false
+    elseif Config.Optimize.DisableShadows and inst:IsA("BasePart") then
+        if State.OrigPartShadows[inst] == nil then
+            State.OrigPartShadows[inst] = inst.CastShadow
+        end
+        inst.CastShadow = false
+    elseif Config.Optimize.PerfMeshLOD and inst:IsA("MeshPart") then
+        if State.OrigMeshLOD[inst] == nil then
+            State.OrigMeshLOD[inst] = inst.RenderFidelity
+        end
+        pcall(function()
+            inst.RenderFidelity = Enum.RenderFidelity.Performance
+        end)
+    end
+end)
+
+task.spawn(function()
+    local pg = SafeWaitForChild(LocalPlayer, "PlayerGui", 5)
+    local pnt = SafeWaitForChild(pg, "PlayerNameTags", 5)
+    if pnt then
+        AddConnection(pnt.DescendantAdded, function(inst)
+            if Config.Optimize.HideNameTags and inst:IsA("BillboardGui") then
+                if State.OrigBillboards[inst] == nil then
+                    State.OrigBillboards[inst] = inst.Enabled
+                end
+                inst.Enabled = false
+            end
+        end)
+    end
 end)
 
 local function CheckFriend(player)
@@ -125,6 +619,8 @@ AddConnection(Players.PlayerRemoving, function(p)
     if p and p.UserId then
         State.Friends[p.UserId] = nil
     end
+    State.VisCache[p] = nil
+    State.TeamCache[p] = nil
 end)
 
 local function SaveConfig()
@@ -163,6 +659,20 @@ local function SaveConfig()
             SkeletonThickness = Config.ESP.SkeletonThickness,
             Transparency = Config.ESP.Transparency,
         },
+        Optimize = {
+            CullFarAvatars = Config.Optimize.CullFarAvatars,
+            StripPlayerFX = Config.Optimize.StripPlayerFX,
+            HideNameTags = Config.Optimize.HideNameTags,
+            HideGroupGlow = Config.Optimize.HideGroupGlow,
+            StopFoliageWind = Config.Optimize.StopFoliageWind,
+            CullLights = Config.Optimize.CullLights,
+            CullDecals = Config.Optimize.CullDecals,
+            PerfMeshLOD = Config.Optimize.PerfMeshLOD,
+            DisableShadows = Config.Optimize.DisableShadows,
+            DisablePostFX = Config.Optimize.DisablePostFX,
+            ReduceReflections = Config.Optimize.ReduceReflections,
+            ThrottleESPRays = Config.Optimize.ThrottleESPRays,
+        },
     }
     pcall(writefile, CONFIG_FILE, HttpService:JSONEncode(serializable))
 end
@@ -182,6 +692,7 @@ local function LoadConfig()
             end
         end
     end
+    ApplyAllOptimizations()
 end
 
 LoadConfig()
@@ -194,7 +705,7 @@ local function CreateDrawing(className, props)
     return obj
 end
 
-local TAB_NAMES = { "Combat", "Visuals", "Config" }
+local TAB_NAMES = { "Combat", "Visuals", "Optimize", "Config" }
 
 local MenuItems = {
     [1] = {
@@ -226,6 +737,33 @@ local MenuItems = {
         { kind = "slider", label = "Max Range", min = 100, max = 4200, step = 50, get = function() return Config.ESP.MaxDistance end, set = function(v) Config.ESP.MaxDistance = v end },
     },
     [3] = {
+        { kind = "toggle", label = "Strip Player FX", get = function() return Config.Optimize.StripPlayerFX end, set = function(v) Config.Optimize.StripPlayerFX = v; ApplyStripPlayerFXAll() end },
+        { kind = "toggle", label = "Cull Far Avatars", get = function() return Config.Optimize.CullFarAvatars end, set = function(v) Config.Optimize.CullFarAvatars = v; if not v and not Config.Optimize.StripPlayerFX then RestoreAvatarFX() end end },
+        { kind = "toggle", label = "Hide NameTags", get = function() return Config.Optimize.HideNameTags end, set = function(v) Config.Optimize.HideNameTags = v; ApplyNameTags(v) end },
+        { kind = "toggle", label = "Hide GroupGlow", get = function() return Config.Optimize.HideGroupGlow end, set = function(v) Config.Optimize.HideGroupGlow = v; ApplyGroupGlow(v) end },
+        { kind = "toggle", label = "Stop FoliageWind", get = function() return Config.Optimize.StopFoliageWind end, set = function(v) Config.Optimize.StopFoliageWind = v; ApplyFoliageWind(v) end },
+        { kind = "toggle", label = "Cull Far Lights", get = function() return Config.Optimize.CullLights end, set = function(v) Config.Optimize.CullLights = v; if not v then RestoreCulledLights() end end },
+        { kind = "toggle", label = "Cull Far Decals", get = function() return Config.Optimize.CullDecals end, set = function(v) Config.Optimize.CullDecals = v; if not v then RestoreCulledDecals() end end },
+        { kind = "toggle", label = "Perf Mesh LOD", get = function() return Config.Optimize.PerfMeshLOD end, set = function(v) Config.Optimize.PerfMeshLOD = v; ApplyMeshLOD(v) end },
+        { kind = "toggle", label = "Disable Shadows", get = function() return Config.Optimize.DisableShadows end, set = function(v) Config.Optimize.DisableShadows = v; ApplyShadows(v) end },
+        { kind = "toggle", label = "Disable PostFX", get = function() return Config.Optimize.DisablePostFX end, set = function(v) Config.Optimize.DisablePostFX = v; ApplyPostFX(v) end },
+        { kind = "toggle", label = "No Reflections", get = function() return Config.Optimize.ReduceReflections end, set = function(v) Config.Optimize.ReduceReflections = v; ApplyReflections(v) end },
+        { kind = "button", label = "Apply Crowd Boost", action = function()
+            Config.Optimize.StripPlayerFX = true
+            Config.Optimize.CullFarAvatars = true
+            Config.Optimize.HideNameTags = true
+            Config.Optimize.HideGroupGlow = true
+            Config.Optimize.StopFoliageWind = true
+            Config.Optimize.CullLights = true
+            Config.Optimize.CullDecals = true
+            Config.Optimize.PerfMeshLOD = true
+            Config.Optimize.DisableShadows = true
+            Config.Optimize.DisablePostFX = true
+            Config.Optimize.ReduceReflections = true
+            ApplyAllOptimizations()
+        end },
+    },
+    [4] = {
         { kind = "button", label = "Save Settings", action = SaveConfig },
         { kind = "button", label = "Load Settings", action = LoadConfig },
         { kind = "button", label = "Unload Script", action = function()
@@ -236,7 +774,7 @@ local MenuItems = {
     },
 }
 
-local MAX_ROWS = 11
+local MAX_ROWS = 12
 local MenuUI = {
     Bg = CreateDrawing("Square", { Filled = true, Color = Color3.fromRGB(18, 18, 22), Transparency = 0.92, Visible = false, ZIndex = 10 }),
     Border = CreateDrawing("Square", { Filled = false, Color = Color3.fromRGB(65, 65, 80), Thickness = 1.5, Visible = false, ZIndex = 11 }),
@@ -467,30 +1005,38 @@ for _, name in ipairs(Configuration.PenetratablePartNames or { "Penetratable", "
     PENETRATABLE_NAMES[name] = true
 end
 
+local function HasForceField(char)
+    return char:FindFirstChildOfClass("ForceField") ~= nil
+end
+
+local function IsTeammateCached(player)
+    if player == LocalPlayer then return true end
+    local now = os.clock()
+    local cached = State.TeamCache[player]
+    if cached and (now - cached.t) < 0.5 then
+        return cached.v
+    end
+    local res = false
+    if Workspace:GetAttribute("FriendlyFireEnabled") == false then
+        if TeamKill and type(TeamKill.IsTeammate) == "function" then
+            local ok, r = pcall(TeamKill.IsTeammate, LocalPlayer, player)
+            if ok then res = r end
+        else
+            local p1Team = LocalPlayer.Team
+            local p2Team = player.Team
+            res = p1Team ~= nil and p1Team == p2Team and p1Team.Name ~= "Players"
+        end
+    end
+    State.TeamCache[player] = { t = now, v = res }
+    return res
+end
+
 local function IsAlive(player)
     local char = player.Character
     if not char then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
     local root = char:FindFirstChild("HumanoidRootPart")
     return hum ~= nil and root ~= nil and hum.Health > 0
-end
-
-local function HasForceField(char)
-    return char:FindFirstChildOfClass("ForceField") ~= nil
-end
-
-local function IsTeammate(player)
-    if player == LocalPlayer then return true end
-    if Workspace:GetAttribute("FriendlyFireEnabled") ~= false then
-        return false
-    end
-    if TeamKill and type(TeamKill.IsTeammate) == "function" then
-        local ok, res = pcall(TeamKill.IsTeammate, LocalPlayer, player)
-        if ok then return res end
-    end
-    local p1Team = LocalPlayer.Team
-    local p2Team = player.Team
-    return p1Team ~= nil and p1Team == p2Team and p1Team.Name ~= "Players"
 end
 
 local function GetWeaponModule(tool)
@@ -583,6 +1129,20 @@ local function IsPartVisible(origin, targetPart, targetChar)
     return false
 end
 
+local function IsPlayerVisibleCached(player, origin, targetPart, targetChar)
+    if not Config.Optimize.ThrottleESPRays then
+        return IsPartVisible(origin, targetPart, targetChar)
+    end
+    local now = os.clock()
+    local entry = State.VisCache[player]
+    if entry and (now - entry.t) < 0.15 then
+        return entry.v
+    end
+    local vis = IsPartVisible(origin, targetPart, targetChar)
+    State.VisCache[player] = { t = now, v = vis }
+    return vis
+end
+
 local R15_PARTS = { "Head", "UpperTorso", "HumanoidRootPart", "LowerTorso" }
 local R6_PARTS = { "Head", "Torso", "HumanoidRootPart" }
 
@@ -651,13 +1211,13 @@ local function GetBestTarget(originPos, toolModule, isProjectile)
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and IsAlive(player) then
-            if Config.Aim.TeamCheck and IsTeammate(player) then
-                continue
-            end
-            if Config.Aim.FriendCheck and IsFriend(player) then
+            if Config.Aim.TeamCheck and IsTeammateCached(player) then
                 continue
             end
             local char = player.Character
+            if Config.Aim.FriendCheck and IsFriend(player) then
+                continue
+            end
             if Config.Aim.ForceFieldCheck and not ALLOW_FF_DAMAGE and HasForceField(char) then
                 continue
             end
@@ -750,13 +1310,31 @@ local R6_BONES = {
     { "Torso", "Right Leg" },
 }
 
+local function CacheCharacterForESP(esp, char)
+    esp.Char = char
+    esp.Root = char:FindFirstChild("HumanoidRootPart")
+    esp.Head = char:FindFirstChild("Head")
+    esp.Hum = char:FindFirstChildOfClass("Humanoid")
+    local isR15 = char:FindFirstChild("UpperTorso") ~= nil
+    local boneMap = isR15 and R15_BONES or R6_BONES
+    local cachedBones = {}
+    for i = 1, #boneMap do
+        local p1 = char:FindFirstChild(boneMap[i][1])
+        local p2 = char:FindFirstChild(boneMap[i][2])
+        if p1 and p2 then
+            table.insert(cachedBones, { p1, p2 })
+        end
+    end
+    esp.CachedBones = cachedBones
+end
+
 local function CreatePlayerESP(player)
     if player == LocalPlayer or State.ESPObjects[player] then return end
     local bones = {}
     for i = 1, 15 do
         bones[i] = CreateDrawing("Line", { Visible = false, Thickness = 1.2 })
     end
-    State.ESPObjects[player] = {
+    local esp = {
         BoxOutline = CreateDrawing("Square", { Visible = false, Filled = false, Color = Color3.new(0, 0, 0), Thickness = 3 }),
         Box = CreateDrawing("Square", { Visible = false, Filled = false, Thickness = 1.5 }),
         HealthBg = CreateDrawing("Line", { Visible = false, Color = Color3.new(0, 0, 0), Thickness = 4 }),
@@ -764,7 +1342,29 @@ local function CreatePlayerESP(player)
         Name = CreateDrawing("Text", { Visible = false, Center = true, Outline = true, Size = 13, Color = Color3.new(1, 1, 1) }),
         Info = CreateDrawing("Text", { Visible = false, Center = true, Outline = true, Size = 12, Color = Color3.fromRGB(220, 220, 220) }),
         Bones = bones,
+        Char = nil,
+        Root = nil,
+        Head = nil,
+        Hum = nil,
+        CachedBones = {},
     }
+    State.ESPObjects[player] = esp
+    if player.Character then
+        CacheCharacterForESP(esp, player.Character)
+    end
+    AddConnection(player.CharacterAdded, function(c)
+        if Config.Optimize.StripPlayerFX then
+            task.defer(SetCharacterFXHidden, c, true)
+        end
+        if Config.Optimize.HideNameTags then
+            task.defer(ApplyNameTags, true)
+        end
+        task.defer(function()
+            if c.Parent then
+                CacheCharacterForESP(esp, c)
+            end
+        end)
+    end)
 end
 
 local function HidePlayerESP(esp)
@@ -823,26 +1423,36 @@ AddConnection(RunService.RenderStepped, function()
     FOVCircle.Transparency = Config.Aim.FOVTransparency
     FOVCircle.Visible = Config.Aim.Enabled and Config.Aim.ShowFOV
 
-    local espEnabled = Config.ESP.Enabled
     local camPos = Camera.CFrame.Position
+    if Config.Optimize.CullLights or Config.Optimize.CullDecals then
+        StepDistanceCull(camPos)
+    end
+    if Config.Optimize.CullFarAvatars then
+        StepAvatarCull(camPos)
+    end
 
+    local espEnabled = Config.ESP.Enabled
     for player, esp in pairs(State.ESPObjects) do
-        if not espEnabled or not IsAlive(player) then
+        local char = player.Character
+        if not espEnabled or not char then
+            HidePlayerESP(esp)
+            continue
+        end
+
+        if esp.Char ~= char or not esp.Root or not esp.Head or not esp.Hum then
+            CacheCharacterForESP(esp, char)
+        end
+
+        local root = esp.Root
+        local head = esp.Head
+        local hum = esp.Hum
+        if not root or not head or not hum or hum.Health <= 0 then
             HidePlayerESP(esp)
             continue
         end
 
         local friendPlayer = Config.ESP.HighlightFriends and IsFriend(player)
-        if not friendPlayer and Config.ESP.TeamCheck and IsTeammate(player) then
-            HidePlayerESP(esp)
-            continue
-        end
-
-        local char = player.Character
-        local root = char:FindFirstChild("HumanoidRootPart")
-        local head = char:FindFirstChild("Head")
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if not root or not head or not hum then
+        if not friendPlayer and Config.ESP.TeamCheck and IsTeammateCached(player) then
             HidePlayerESP(esp)
             continue
         end
@@ -870,7 +1480,7 @@ AddConnection(RunService.RenderStepped, function()
         if friendPlayer then
             color = Config.ESP.FriendColor
         else
-            local isVisible = not Config.ESP.VisibleCheck or IsPartVisible(camPos, head, char)
+            local isVisible = not Config.ESP.VisibleCheck or IsPlayerVisibleCached(player, camPos, head, char)
             color = isVisible and Config.ESP.VisibleColor or Config.ESP.HiddenColor
         end
         local alpha = Config.ESP.Transparency
@@ -944,26 +1554,20 @@ AddConnection(RunService.RenderStepped, function()
         end
 
         if Config.ESP.Skeleton then
-            local boneMap = char:FindFirstChild("UpperTorso") and R15_BONES or R6_BONES
+            local cachedBones = esp.CachedBones
             for i = 1, #esp.Bones do
-                local pair = boneMap[i]
+                local pair = cachedBones[i]
                 local line = esp.Bones[i]
-                if pair then
-                    local p1 = char:FindFirstChild(pair[1])
-                    local p2 = char:FindFirstChild(pair[2])
-                    if p1 and p2 then
-                        local v1, o1 = Camera:WorldToViewportPoint(p1.Position)
-                        local v2, o2 = Camera:WorldToViewportPoint(p2.Position)
-                        if o1 and o2 and v1.Z > 0 and v2.Z > 0 then
-                            line.From = Vector2.new(v1.X, v1.Y)
-                            line.To = Vector2.new(v2.X, v2.Y)
-                            line.Color = color
-                            line.Thickness = Config.ESP.SkeletonThickness
-                            line.Transparency = alpha
-                            line.Visible = true
-                        else
-                            line.Visible = false
-                        end
+                if pair and pair[1].Parent and pair[2].Parent then
+                    local v1, o1 = Camera:WorldToViewportPoint(pair[1].Position)
+                    local v2, o2 = Camera:WorldToViewportPoint(pair[2].Position)
+                    if o1 and o2 and v1.Z > 0 and v2.Z > 0 then
+                        line.From = Vector2.new(v1.X, v1.Y)
+                        line.To = Vector2.new(v2.X, v2.Y)
+                        line.Color = color
+                        line.Thickness = Config.ESP.SkeletonThickness
+                        line.Transparency = alpha
+                        line.Visible = true
                     else
                         line.Visible = false
                     end
@@ -992,6 +1596,17 @@ getgenv().DMArenaClient_Unload = function()
         pcall(function() conn:Disconnect() end)
     end
     table.clear(State.Connections)
+
+    RestoreAvatarFX()
+    ApplyNameTags(false)
+    ApplyGroupGlow(false)
+    ApplyFoliageWind(false)
+    RestoreCulledLights()
+    RestoreCulledDecals()
+    ApplyShadows(false)
+    ApplyMeshLOD(false)
+    ApplyPostFX(false)
+    ApplyReflections(false)
 
     pcall(function() FOVCircle:Remove() end)
 
