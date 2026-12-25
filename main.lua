@@ -2,6 +2,59 @@ if getgenv().DMArenaClient_Unload then
     pcall(getgenv().DMArenaClient_Unload)
 end
 
+pcall(function()
+    if not getconnections or not hookfunction then return end
+
+    local RunService = game:GetService("RunService")
+    local LogService = game:GetService("LogService")
+    local Players = game:GetService("Players")
+    local LocalPlayer = Players.LocalPlayer
+
+    local function isNight(fn)
+        if type(fn) ~= "function" or not islclosure(fn) then return false end
+        local ok, src = pcall(debug.info, fn, "s")
+        return ok and type(src) == "string" and src:find("Night", 1, true) ~= nil
+    end
+
+    for _, c in ipairs(getconnections(RunService.Heartbeat)) do
+        local fn = c.Function
+        if isNight(fn) then
+            local ok, line = pcall(debug.info, fn, "l")
+            if ok and line == 1381 then
+                pcall(hookfunction, fn, function() end)
+            end
+        end
+    end
+
+    for _, c in ipairs(getconnections(LogService.MessageOut)) do
+        local fn = c.Function
+        if isNight(fn) then
+            local ok, ups = pcall(debug.getupvalues, fn)
+            if ok and type(ups) == "table" then
+                for _, u in pairs(ups) do
+                    if isNight(u) then
+                        local okl, ul = pcall(debug.info, u, "l")
+                        if okl and ul == 1762 then
+                            pcall(hookfunction, u, function() return false end)
+                        end
+                    end
+                end
+            end
+            pcall(hookfunction, fn, function() end)
+        end
+    end
+
+    local pg = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+    if pg then
+        for _, c in ipairs(getconnections(pg.DescendantAdded)) do
+            local fn = c.Function
+            if isNight(fn) then
+                pcall(hookfunction, fn, function() end)
+            end
+        end
+    end
+end)
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -9,9 +62,154 @@ local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
+
+local LoaderGui, LoaderCard, LoaderStroke, LoaderTitle, LoaderStage, LoaderStep, LoaderBarBg, LoaderBarFill, LoaderScale
+pcall(function()
+    local parent = (gethui and gethui()) or CoreGui
+    LoaderGui = Instance.new("ScreenGui")
+    LoaderGui.Name = "DM_Loader"
+    LoaderGui.IgnoreGuiInset = true
+    LoaderGui.ResetOnSpawn = false
+    LoaderGui.DisplayOrder = 999999
+    LoaderGui.Parent = parent
+
+    LoaderCard = Instance.new("Frame")
+    LoaderCard.AnchorPoint = Vector2.new(0.5, 0.5)
+    LoaderCard.Position = UDim2.fromScale(0.5, 0.5)
+    LoaderCard.Size = UDim2.fromOffset(310, 96)
+    LoaderCard.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+    LoaderCard.BackgroundTransparency = 1
+    LoaderCard.BorderSizePixel = 0
+    LoaderCard.Parent = LoaderGui
+
+    LoaderScale = Instance.new("UIScale")
+    LoaderScale.Scale = 0.96
+    LoaderScale.Parent = LoaderCard
+
+    local grad = Instance.new("UIGradient")
+    grad.Rotation = 90
+    grad.Color = ColorSequence.new(Color3.fromRGB(22, 22, 28), Color3.fromRGB(13, 13, 17))
+    grad.Parent = LoaderCard
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = LoaderCard
+
+    LoaderStroke = Instance.new("UIStroke")
+    LoaderStroke.Color = Color3.fromRGB(48, 48, 58)
+    LoaderStroke.Thickness = 1
+    LoaderStroke.Transparency = 1
+    LoaderStroke.Parent = LoaderCard
+
+    LoaderTitle = Instance.new("TextLabel")
+    LoaderTitle.BackgroundTransparency = 1
+    LoaderTitle.Position = UDim2.fromOffset(18, 16)
+    LoaderTitle.Size = UDim2.new(1, -80, 0, 20)
+    LoaderTitle.Font = Enum.Font.GothamBold
+    LoaderTitle.Text = "DM Arena"
+    LoaderTitle.TextColor3 = Color3.fromRGB(244, 244, 246)
+    LoaderTitle.TextTransparency = 1
+    LoaderTitle.TextSize = 15
+    LoaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+    LoaderTitle.Parent = LoaderCard
+
+    LoaderStep = Instance.new("TextLabel")
+    LoaderStep.BackgroundTransparency = 1
+    LoaderStep.Position = UDim2.fromOffset(18, 17)
+    LoaderStep.Size = UDim2.new(1, -36, 0, 18)
+    LoaderStep.Font = Enum.Font.Code
+    LoaderStep.Text = "0/4"
+    LoaderStep.TextColor3 = Color3.fromRGB(125, 125, 140)
+    LoaderStep.TextTransparency = 1
+    LoaderStep.TextSize = 12
+    LoaderStep.TextXAlignment = Enum.TextXAlignment.Right
+    LoaderStep.Parent = LoaderCard
+
+    LoaderStage = Instance.new("TextLabel")
+    LoaderStage.BackgroundTransparency = 1
+    LoaderStage.Position = UDim2.fromOffset(18, 42)
+    LoaderStage.Size = UDim2.new(1, -36, 0, 16)
+    LoaderStage.Font = Enum.Font.Gotham
+    LoaderStage.Text = "Starting"
+    LoaderStage.TextColor3 = Color3.fromRGB(155, 155, 170)
+    LoaderStage.TextTransparency = 1
+    LoaderStage.TextSize = 12
+    LoaderStage.TextXAlignment = Enum.TextXAlignment.Left
+    LoaderStage.Parent = LoaderCard
+
+    LoaderBarBg = Instance.new("Frame")
+    LoaderBarBg.AnchorPoint = Vector2.new(0, 1)
+    LoaderBarBg.Position = UDim2.new(0, 18, 1, -18)
+    LoaderBarBg.Size = UDim2.new(1, -36, 0, 4)
+    LoaderBarBg.BackgroundColor3 = Color3.fromRGB(32, 32, 40)
+    LoaderBarBg.BackgroundTransparency = 1
+    LoaderBarBg.BorderSizePixel = 0
+    LoaderBarBg.ClipsDescendants = true
+    LoaderBarBg.Parent = LoaderCard
+
+    local barBgCorner = Instance.new("UICorner")
+    barBgCorner.CornerRadius = UDim.new(1, 0)
+    barBgCorner.Parent = LoaderBarBg
+
+    LoaderBarFill = Instance.new("Frame")
+    LoaderBarFill.Size = UDim2.fromScale(0, 1)
+    LoaderBarFill.BackgroundColor3 = Color3.fromRGB(235, 235, 240)
+    LoaderBarFill.BackgroundTransparency = 1
+    LoaderBarFill.BorderSizePixel = 0
+    LoaderBarFill.Parent = LoaderBarBg
+
+    local barFillCorner = Instance.new("UICorner")
+    barFillCorner.CornerRadius = UDim.new(1, 0)
+    barFillCorner.Parent = LoaderBarFill
+
+    local ti = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    TweenService:Create(LoaderCard, ti, { BackgroundTransparency = 0 }):Play()
+    TweenService:Create(LoaderStroke, ti, { Transparency = 0 }):Play()
+    TweenService:Create(LoaderTitle, ti, { TextTransparency = 0 }):Play()
+    TweenService:Create(LoaderStep, ti, { TextTransparency = 0 }):Play()
+    TweenService:Create(LoaderStage, ti, { TextTransparency = 0 }):Play()
+    TweenService:Create(LoaderBarBg, ti, { BackgroundTransparency = 0 }):Play()
+    TweenService:Create(LoaderBarFill, ti, { BackgroundTransparency = 0 }):Play()
+    TweenService:Create(LoaderScale, ti, { Scale = 1 }):Play()
+end)
+
+local function SetLoaderStage(text, step, total, pct)
+    pcall(function()
+        if LoaderStage then LoaderStage.Text = text end
+        if LoaderStep then LoaderStep.Text = tostring(step) .. "/" .. tostring(total) end
+        if LoaderBarFill then
+            TweenService:Create(LoaderBarFill, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                Size = UDim2.fromScale(math.clamp(pct, 0, 1), 1),
+            }):Play()
+        end
+    end)
+    task.wait(0.15)
+end
+
+local function CloseLoader()
+    pcall(function()
+        local ti = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+        if LoaderCard then TweenService:Create(LoaderCard, ti, { BackgroundTransparency = 1 }):Play() end
+        if LoaderStroke then TweenService:Create(LoaderStroke, ti, { Transparency = 1 }):Play() end
+        if LoaderTitle then TweenService:Create(LoaderTitle, ti, { TextTransparency = 1 }):Play() end
+        if LoaderStep then TweenService:Create(LoaderStep, ti, { TextTransparency = 1 }):Play() end
+        if LoaderStage then TweenService:Create(LoaderStage, ti, { TextTransparency = 1 }):Play() end
+        if LoaderBarBg then TweenService:Create(LoaderBarBg, ti, { BackgroundTransparency = 1 }):Play() end
+        if LoaderBarFill then TweenService:Create(LoaderBarFill, ti, { BackgroundTransparency = 1 }):Play() end
+        if LoaderScale then TweenService:Create(LoaderScale, ti, { Scale = 0.96 }):Play() end
+    end)
+    task.wait(0.33)
+    pcall(function()
+        if LoaderGui then LoaderGui:Destroy() end
+    end)
+end
+
+SetLoaderStage("Bypassing client checks", 1, 4, 0.25)
 
 local function SafeWaitForChild(parent, name, timeout)
     if not parent then return nil end
@@ -29,8 +227,6 @@ end
 
 local State = {
     Unloaded = false,
-    MenuOpen = true,
-    ActiveTab = 1,
     CurrentTool = nil,
     CurrentToolModule = nil,
     Connections = {},
@@ -38,13 +234,7 @@ local State = {
     Friends = {},
     VisCache = {},
     TeamCache = {},
-    MenuDrawings = {},
     Hooks = {},
-    DraggingMenu = false,
-    DragOffset = Vector2.new(0, 0),
-    DraggingSlider = nil,
-    MenuPos = Vector2.new(60, 120),
-    MenuSize = Vector2.new(310, 355),
     OrigLighting = {
         GlobalShadows = Lighting.GlobalShadows,
         EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
@@ -52,19 +242,15 @@ local State = {
     },
     OrigPostFX = {},
     OrigAtmosphere = {},
-    OrigClouds = {},
     OrigParticles = {},
-    OrigLightShadows = {},
     OrigPartShadows = {},
-    OrigMeshLOD = {},
     OrigAccTrans = {},
+    OrigBodyTrans = {},
     OrigPlayerLights = {},
     OrigBillboards = {},
     OrigHighlights = {},
-    OrigFoliageDisabled = nil,
-    TrackedLights = {},
-    TrackedDecals = {},
-    LastCullTime = 0,
+    OrigClientScripts = {},
+    DisabledRbxSoundConns = {},
     LastAvatarCullTime = 0,
 }
 
@@ -104,14 +290,12 @@ local Config = {
         Transparency = 1,
     },
     Optimize = {
-        CullFarAvatars = false,
+        StopClientFX = false,
+        MuteRbxSounds = false,
+        CullFarPlayers = false,
         StripPlayerFX = false,
         HideNameTags = false,
         HideGroupGlow = false,
-        StopFoliageWind = false,
-        CullLights = false,
-        CullDecals = false,
-        PerfMeshLOD = false,
         DisableShadows = false,
         DisablePostFX = false,
         ReduceReflections = false,
@@ -119,7 +303,6 @@ local Config = {
     },
 }
 
-local TARGET_PARTS = { "Head", "UpperTorso", "HumanoidRootPart", "Nearest", "Random" }
 local CONFIG_FOLDER = "DMArenaClient"
 local CONFIG_FILE = CONFIG_FOLDER .. "/config.json"
 
@@ -152,59 +335,95 @@ local function IsParticleObj(inst)
         or inst:IsA("Sparkles")
 end
 
-local function ApplyFoliageWind(disabled)
+local function ApplyClientFX(disabled)
     pcall(function()
         local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-        local client = ps and ps:FindFirstChild("Client")
-        local world = client and client:FindFirstChild("World")
-        local fw = world and world:FindFirstChild("FoliageWind")
-        if fw and fw:IsA("LocalScript") then
-            if State.OrigFoliageDisabled == nil then
-                State.OrigFoliageDisabled = fw.Disabled
+        if not ps then return end
+        local client = ps:FindFirstChild("Client")
+        local gameplay = ps:FindFirstChild("Gameplay")
+        local targets = {}
+        if client then
+            local world = client:FindFirstChild("World")
+            local char = client:FindFirstChild("Character")
+            local combat = client:FindFirstChild("Combat")
+            local iface = client:FindFirstChild("Interface")
+            if world then
+                table.insert(targets, world:FindFirstChild("FoliageWind"))
+                table.insert(targets, world:FindFirstChild("LeaderboardPodiumEffects"))
+                table.insert(targets, world:FindFirstChild("StreetLights"))
             end
-            fw.Disabled = disabled and true or State.OrigFoliageDisabled
+            if char then
+                table.insert(targets, char:FindFirstChild("FootstepsClient"))
+            end
+            if combat then
+                table.insert(targets, combat:FindFirstChild("DamageNumbersClient"))
+                table.insert(targets, combat:FindFirstChild("KillEffectsClient"))
+            end
+            if iface then
+                table.insert(targets, iface:FindFirstChild("HolographicEntrances"))
+            end
+        end
+        if gameplay then
+            table.insert(targets, gameplay:FindFirstChild("DiscoClient"))
+        end
+        for _, scr in ipairs(targets) do
+            if scr and scr:IsA("LocalScript") then
+                if State.OrigClientScripts[scr] == nil then
+                    State.OrigClientScripts[scr] = scr.Disabled
+                end
+                scr.Disabled = disabled and true or State.OrigClientScripts[scr]
+            end
+        end
+    end)
+end
+
+local function ApplyMuteRbxSounds(muted)
+    if not getconnections then return end
+    pcall(function()
+        if muted then
+            for _, c in ipairs(getconnections(RunService.Stepped)) do
+                if c.Function and tostring(debug.info(c.Function, "s")):find("RbxCharacterSounds") then
+                    pcall(function()
+                        c:Disable()
+                        table.insert(State.DisabledRbxSoundConns, c)
+                    end)
+                end
+            end
+        else
+            for _, c in ipairs(State.DisabledRbxSoundConns) do
+                pcall(function() c:Enable() end)
+            end
+            table.clear(State.DisabledRbxSoundConns)
         end
     end)
 end
 
 local function ApplyGroupGlow(hidden)
-    local gh = Workspace:FindFirstChild("GroupHighlights")
-    if gh then
-        for _, inst in ipairs(gh:GetChildren()) do
-            if inst:IsA("Highlight") then
-                if hidden then
-                    if State.OrigHighlights[inst] == nil then
-                        State.OrigHighlights[inst] = inst.Enabled
+    pcall(function()
+        local gh = Workspace:FindFirstChild("GroupHighlights")
+        if gh then
+            for _, inst in ipairs(gh:GetChildren()) do
+                if inst:IsA("Highlight") then
+                    if hidden then
+                        if State.OrigHighlights[inst] == nil then
+                            State.OrigHighlights[inst] = inst.Enabled
+                        end
+                        inst.Enabled = false
+                    elseif State.OrigHighlights[inst] ~= nil then
+                        inst.Enabled = State.OrigHighlights[inst]
                     end
-                    inst.Enabled = false
-                elseif State.OrigHighlights[inst] ~= nil then
-                    inst.Enabled = State.OrigHighlights[inst]
                 end
             end
         end
-    end
+    end)
 end
 
 local function ApplyNameTags(hidden)
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local pnt = pg and pg:FindFirstChild("PlayerNameTags")
-    if pnt then
-        for _, inst in ipairs(pnt:GetDescendants()) do
-            if inst:IsA("BillboardGui") then
-                if hidden then
-                    if State.OrigBillboards[inst] == nil then
-                        State.OrigBillboards[inst] = inst.Enabled
-                    end
-                    inst.Enabled = false
-                elseif State.OrigBillboards[inst] ~= nil then
-                    inst.Enabled = State.OrigBillboards[inst]
-                end
-            end
-        end
-    end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character then
-            for _, inst in ipairs(p.Character:GetDescendants()) do
+    pcall(function()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local pnt = pg and pg:FindFirstChild("PlayerNameTags")
+        if pnt then
+            for _, inst in ipairs(pnt:GetDescendants()) do
                 if inst:IsA("BillboardGui") then
                     if hidden then
                         if State.OrigBillboards[inst] == nil then
@@ -217,33 +436,58 @@ local function ApplyNameTags(hidden)
                 end
             end
         end
-    end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then
+                for _, inst in ipairs(p.Character:GetDescendants()) do
+                    if inst:IsA("BillboardGui") then
+                        if hidden then
+                            if State.OrigBillboards[inst] == nil then
+                                State.OrigBillboards[inst] = inst.Enabled
+                            end
+                            inst.Enabled = false
+                        elseif State.OrigBillboards[inst] ~= nil then
+                            inst.Enabled = State.OrigBillboards[inst]
+                        end
+                    end
+                end
+            end
+        end
+    end)
 end
 
-local function SetCharacterFXHidden(char, hidden)
+local function SetCharacterFXHidden(char, hideFX, hideBody)
     for _, inst in ipairs(char:GetDescendants()) do
         if inst:IsA("BasePart") then
-            if hidden then
+            if hideFX or hideBody then
                 if State.OrigPartShadows[inst] == nil then
                     State.OrigPartShadows[inst] = inst.CastShadow
                 end
                 inst.CastShadow = false
-                if inst:FindFirstAncestorOfClass("Accessory") then
+            elseif State.OrigPartShadows[inst] ~= nil then
+                inst.CastShadow = State.OrigPartShadows[inst]
+            end
+
+            if inst:FindFirstAncestorOfClass("Accessory") then
+                if hideFX or hideBody then
                     if State.OrigAccTrans[inst] == nil then
                         State.OrigAccTrans[inst] = inst.LocalTransparencyModifier
                     end
                     inst.LocalTransparencyModifier = 1
+                elseif State.OrigAccTrans[inst] ~= nil then
+                    inst.LocalTransparencyModifier = State.OrigAccTrans[inst]
                 end
             else
-                if State.OrigPartShadows[inst] ~= nil then
-                    inst.CastShadow = State.OrigPartShadows[inst]
-                end
-                if State.OrigAccTrans[inst] ~= nil then
-                    inst.LocalTransparencyModifier = State.OrigAccTrans[inst]
+                if hideBody then
+                    if State.OrigBodyTrans[inst] == nil then
+                        State.OrigBodyTrans[inst] = inst.LocalTransparencyModifier
+                    end
+                    inst.LocalTransparencyModifier = 1
+                elseif State.OrigBodyTrans[inst] ~= nil then
+                    inst.LocalTransparencyModifier = State.OrigBodyTrans[inst]
                 end
             end
         elseif inst:IsA("Light") then
-            if hidden then
+            if hideFX or hideBody then
                 if State.OrigPlayerLights[inst] == nil then
                     State.OrigPlayerLights[inst] = inst.Enabled
                 end
@@ -252,7 +496,7 @@ local function SetCharacterFXHidden(char, hidden)
                 inst.Enabled = State.OrigPlayerLights[inst]
             end
         elseif IsParticleObj(inst) then
-            if hidden then
+            if hideFX or hideBody then
                 if State.OrigParticles[inst] == nil then
                     State.OrigParticles[inst] = inst.Enabled
                 end
@@ -267,7 +511,7 @@ end
 local function ApplyStripPlayerFXAll()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
-            SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX)
+            SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX, false)
         end
     end
 end
@@ -279,6 +523,20 @@ local function RestoreAvatarFX()
         end
     end
     table.clear(State.OrigAccTrans)
+
+    for part, orig in pairs(State.OrigBodyTrans) do
+        if part.Parent then
+            part.LocalTransparencyModifier = orig
+        end
+    end
+    table.clear(State.OrigBodyTrans)
+
+    for part, orig in pairs(State.OrigPartShadows) do
+        if part.Parent then
+            part.CastShadow = orig
+        end
+    end
+    table.clear(State.OrigPartShadows)
 
     for l, orig in pairs(State.OrigPlayerLights) do
         if l.Parent then
@@ -300,14 +558,14 @@ local function StepAvatarCull(camPos)
     if (now - State.LastAvatarCullTime) < 0.25 then return end
     State.LastAvatarCullTime = now
 
-    local maxSq = 100 * 100
+    local maxSq = 160 * 160
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
             local root = p.Character:FindFirstChild("HumanoidRootPart")
             if root then
                 local d = root.Position - camPos
                 local isFar = (d.X * d.X + d.Y * d.Y + d.Z * d.Z) > maxSq
-                SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX or (Config.Optimize.CullFarAvatars and isFar))
+                SetCharacterFXHidden(p.Character, Config.Optimize.StripPlayerFX, Config.Optimize.CullFarPlayers and isFar)
             end
         end
     end
@@ -317,99 +575,45 @@ local function ApplyShadows(enabled)
     pcall(function()
         Lighting.GlobalShadows = enabled and false or State.OrigLighting.GlobalShadows
     end)
-    task.spawn(function()
-        local count = 0
-        for _, inst in ipairs(Workspace:GetDescendants()) do
-            if State.Unloaded then return end
-            if inst:IsA("Light") then
-                if enabled then
-                    if State.OrigLightShadows[inst] == nil then
-                        State.OrigLightShadows[inst] = inst.Shadows
-                    end
-                    inst.Shadows = false
-                elseif State.OrigLightShadows[inst] ~= nil then
-                    inst.Shadows = State.OrigLightShadows[inst]
-                end
-            elseif inst:IsA("BasePart") then
-                if enabled then
-                    if State.OrigPartShadows[inst] == nil then
-                        State.OrigPartShadows[inst] = inst.CastShadow
-                    end
-                    inst.CastShadow = false
-                elseif State.OrigPartShadows[inst] ~= nil then
-                    inst.CastShadow = State.OrigPartShadows[inst]
-                end
-            end
-            count += 1
-            if count % 1200 == 0 then
-                task.wait()
-            end
-        end
-    end)
-end
-
-local function ApplyMeshLOD(enabled)
-    task.spawn(function()
-        local count = 0
-        for _, inst in ipairs(Workspace:GetDescendants()) do
-            if State.Unloaded then return end
-            if inst:IsA("MeshPart") then
-                if enabled then
-                    if State.OrigMeshLOD[inst] == nil then
-                        State.OrigMeshLOD[inst] = inst.RenderFidelity
-                    end
-                    pcall(function()
-                        inst.RenderFidelity = Enum.RenderFidelity.Performance
-                    end)
-                elseif State.OrigMeshLOD[inst] ~= nil then
-                    pcall(function()
-                        inst.RenderFidelity = State.OrigMeshLOD[inst]
-                    end)
-                end
-            end
-            count += 1
-            if count % 800 == 0 then
-                task.wait()
-            end
-        end
-    end)
 end
 
 local function ApplyPostFX(enabled)
-    for _, container in ipairs({ Lighting, Camera }) do
-        if container then
-            for _, child in ipairs(container:GetDescendants()) do
-                if IsPostFX(child) then
-                    if enabled then
-                        if State.OrigPostFX[child] == nil then
-                            State.OrigPostFX[child] = child.Enabled
+    pcall(function()
+        for _, container in ipairs({ Lighting, Camera }) do
+            if container then
+                for _, child in ipairs(container:GetDescendants()) do
+                    if IsPostFX(child) then
+                        if enabled then
+                            if State.OrigPostFX[child] == nil then
+                                State.OrigPostFX[child] = child.Enabled
+                            end
+                            child.Enabled = false
+                        elseif State.OrigPostFX[child] ~= nil then
+                            child.Enabled = State.OrigPostFX[child]
                         end
-                        child.Enabled = false
-                    elseif State.OrigPostFX[child] ~= nil then
-                        child.Enabled = State.OrigPostFX[child]
-                    end
-                elseif child:IsA("Atmosphere") then
-                    if enabled then
-                        if not State.OrigAtmosphere[child] then
-                            State.OrigAtmosphere[child] = {
-                                Density = child.Density,
-                                Glare = child.Glare,
-                                Haze = child.Haze,
-                            }
+                    elseif child:IsA("Atmosphere") then
+                        if enabled then
+                            if not State.OrigAtmosphere[child] then
+                                State.OrigAtmosphere[child] = {
+                                    Density = child.Density,
+                                    Glare = child.Glare,
+                                    Haze = child.Haze,
+                                }
+                            end
+                            child.Density = 0
+                            child.Glare = 0
+                            child.Haze = 0
+                        elseif State.OrigAtmosphere[child] then
+                            local o = State.OrigAtmosphere[child]
+                            child.Density = o.Density
+                            child.Glare = o.Glare
+                            child.Haze = o.Haze
                         end
-                        child.Density = 0
-                        child.Glare = 0
-                        child.Haze = 0
-                    elseif State.OrigAtmosphere[child] then
-                        local o = State.OrigAtmosphere[child]
-                        child.Density = o.Density
-                        child.Glare = o.Glare
-                        child.Haze = o.Haze
                     end
                 end
             end
         end
-    end
+    end)
 end
 
 local function ApplyReflections(enabled)
@@ -422,160 +626,18 @@ local function ApplyReflections(enabled)
             Lighting.EnvironmentSpecularScale = State.OrigLighting.EnvironmentSpecularScale
         end
     end)
-    for _, inst in ipairs(Workspace:GetDescendants()) do
-        if inst:IsA("Clouds") then
-            if enabled then
-                if State.OrigClouds[inst] == nil then
-                    State.OrigClouds[inst] = inst.Enabled
-                end
-                inst.Enabled = false
-            elseif State.OrigClouds[inst] ~= nil then
-                inst.Enabled = State.OrigClouds[inst]
-            end
-        end
-    end
-end
-
-local function IndexCullTargets()
-    task.spawn(function()
-        local count = 0
-        for _, inst in ipairs(Workspace:GetDescendants()) do
-            if State.Unloaded then return end
-            if inst:IsA("Light") then
-                if State.TrackedLights[inst] == nil then
-                    State.TrackedLights[inst] = inst.Enabled
-                end
-            elseif inst:IsA("Decal") or inst:IsA("Texture") then
-                if State.TrackedDecals[inst] == nil then
-                    State.TrackedDecals[inst] = inst.Transparency
-                end
-            end
-            count += 1
-            if count % 1500 == 0 then
-                task.wait()
-            end
-        end
-    end)
-end
-
-local function RestoreCulledLights()
-    for light, orig in pairs(State.TrackedLights) do
-        if light.Parent then
-            light.Enabled = orig
-        else
-            State.TrackedLights[light] = nil
-        end
-    end
-end
-
-local function RestoreCulledDecals()
-    for decal, orig in pairs(State.TrackedDecals) do
-        if decal.Parent then
-            decal.Transparency = orig
-        else
-            State.TrackedDecals[decal] = nil
-        end
-    end
-end
-
-local function StepDistanceCull(camPos)
-    local now = os.clock()
-    if (now - State.LastCullTime) < 0.35 then return end
-    State.LastCullTime = now
-
-    if Config.Optimize.CullLights then
-        local maxSq = 120 * 120
-        for light, orig in pairs(State.TrackedLights) do
-            local p = light.Parent
-            if p then
-                local pos
-                if p:IsA("BasePart") then
-                    pos = p.Position
-                elseif p:IsA("Attachment") then
-                    pos = p.WorldPosition
-                end
-                if pos then
-                    local d = pos - camPos
-                    light.Enabled = orig and ((d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= maxSq)
-                end
-            else
-                State.TrackedLights[light] = nil
-            end
-        end
-    end
-
-    if Config.Optimize.CullDecals then
-        local maxSq = 120 * 120
-        for decal, orig in pairs(State.TrackedDecals) do
-            local p = decal.Parent
-            if p and p:IsA("BasePart") then
-                local d = p.Position - camPos
-                decal.Transparency = ((d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= maxSq) and orig or 1
-            elseif not p then
-                State.TrackedDecals[decal] = nil
-            end
-        end
-    end
 end
 
 local function ApplyAllOptimizations()
+    ApplyClientFX(Config.Optimize.StopClientFX)
+    ApplyMuteRbxSounds(Config.Optimize.MuteRbxSounds)
     ApplyStripPlayerFXAll()
     ApplyNameTags(Config.Optimize.HideNameTags)
     ApplyGroupGlow(Config.Optimize.HideGroupGlow)
-    ApplyFoliageWind(Config.Optimize.StopFoliageWind)
     ApplyShadows(Config.Optimize.DisableShadows)
-    ApplyMeshLOD(Config.Optimize.PerfMeshLOD)
     ApplyPostFX(Config.Optimize.DisablePostFX)
     ApplyReflections(Config.Optimize.ReduceReflections)
-    if not Config.Optimize.CullLights then
-        RestoreCulledLights()
-    end
-    if not Config.Optimize.CullDecals then
-        RestoreCulledDecals()
-    end
 end
-
-IndexCullTargets()
-
-AddConnection(Workspace.DescendantAdded, function(inst)
-    if inst:IsA("Light") then
-        if State.TrackedLights[inst] == nil then
-            State.TrackedLights[inst] = inst.Enabled
-        end
-        if Config.Optimize.DisableShadows then
-            if State.OrigLightShadows[inst] == nil then
-                State.OrigLightShadows[inst] = inst.Shadows
-            end
-            inst.Shadows = false
-        end
-    elseif inst:IsA("Decal") or inst:IsA("Texture") then
-        if State.TrackedDecals[inst] == nil then
-            State.TrackedDecals[inst] = inst.Transparency
-        end
-    elseif Config.Optimize.HideGroupGlow and inst:IsA("Highlight") and inst.Parent and inst.Parent.Name == "GroupHighlights" then
-        if State.OrigHighlights[inst] == nil then
-            State.OrigHighlights[inst] = inst.Enabled
-        end
-        inst.Enabled = false
-    elseif Config.Optimize.ReduceReflections and inst:IsA("Clouds") then
-        if State.OrigClouds[inst] == nil then
-            State.OrigClouds[inst] = inst.Enabled
-        end
-        inst.Enabled = false
-    elseif Config.Optimize.DisableShadows and inst:IsA("BasePart") then
-        if State.OrigPartShadows[inst] == nil then
-            State.OrigPartShadows[inst] = inst.CastShadow
-        end
-        inst.CastShadow = false
-    elseif Config.Optimize.PerfMeshLOD and inst:IsA("MeshPart") then
-        if State.OrigMeshLOD[inst] == nil then
-            State.OrigMeshLOD[inst] = inst.RenderFidelity
-        end
-        pcall(function()
-            inst.RenderFidelity = Enum.RenderFidelity.Performance
-        end)
-    end
-end)
 
 task.spawn(function()
     local pg = SafeWaitForChild(LocalPlayer, "PlayerGui", 5)
@@ -591,6 +653,8 @@ task.spawn(function()
         end)
     end
 end)
+
+SetLoaderStage("Loading settings & friends", 2, 4, 0.5)
 
 local function CheckFriend(player)
     if not player or player == LocalPlayer then return end
@@ -660,14 +724,12 @@ local function SaveConfig()
             Transparency = Config.ESP.Transparency,
         },
         Optimize = {
-            CullFarAvatars = Config.Optimize.CullFarAvatars,
+            StopClientFX = Config.Optimize.StopClientFX,
+            MuteRbxSounds = Config.Optimize.MuteRbxSounds,
+            CullFarPlayers = Config.Optimize.CullFarPlayers,
             StripPlayerFX = Config.Optimize.StripPlayerFX,
             HideNameTags = Config.Optimize.HideNameTags,
             HideGroupGlow = Config.Optimize.HideGroupGlow,
-            StopFoliageWind = Config.Optimize.StopFoliageWind,
-            CullLights = Config.Optimize.CullLights,
-            CullDecals = Config.Optimize.CullDecals,
-            PerfMeshLOD = Config.Optimize.PerfMeshLOD,
             DisableShadows = Config.Optimize.DisableShadows,
             DisablePostFX = Config.Optimize.DisablePostFX,
             ReduceReflections = Config.Optimize.ReduceReflections,
@@ -697,282 +759,18 @@ end
 
 LoadConfig()
 
-local function CreateDrawing(className, props)
-    local obj = Drawing.new(className)
-    for k, v in pairs(props) do
-        obj[k] = v
-    end
-    return obj
-end
+SetLoaderStage("Fetching interface", 3, 4, 0.75)
 
-local TAB_NAMES = { "Combat", "Visuals", "Optimize", "Config" }
-
-local MenuItems = {
-    [1] = {
-        { kind = "toggle", label = "Assist Active", get = function() return Config.Aim.Enabled end, set = function(v) Config.Aim.Enabled = v end },
-        { kind = "toggle", label = "Ignore Allies", get = function() return Config.Aim.TeamCheck end, set = function(v) Config.Aim.TeamCheck = v end },
-        { kind = "toggle", label = "Ignore Friends", get = function() return Config.Aim.FriendCheck end, set = function(v) Config.Aim.FriendCheck = v end },
-        { kind = "toggle", label = "Line of Sight", get = function() return Config.Aim.VisibleCheck end, set = function(v) Config.Aim.VisibleCheck = v end },
-        { kind = "toggle", label = "Shield Check", get = function() return Config.Aim.ForceFieldCheck end, set = function(v) Config.Aim.ForceFieldCheck = v end },
-        { kind = "toggle", label = "Lead Target", get = function() return Config.Aim.Prediction end, set = function(v) Config.Aim.Prediction = v end },
-        { kind = "cycle", label = "Hitbox", get = function() return Config.Aim.TargetPart end, cycle = function()
-            local idx = table.find(TARGET_PARTS, Config.Aim.TargetPart) or 1
-            Config.Aim.TargetPart = TARGET_PARTS[(idx % #TARGET_PARTS) + 1]
-        end },
-        { kind = "slider", label = "Ring Radius", min = 20, max = 600, step = 5, get = function() return Config.Aim.FOV end, set = function(v) Config.Aim.FOV = v end },
-        { kind = "toggle", label = "Draw Ring", get = function() return Config.Aim.ShowFOV end, set = function(v) Config.Aim.ShowFOV = v end },
-        { kind = "slider", label = "Max Range", min = 100, max = 4200, step = 50, get = function() return Config.Aim.MaxDistance end, set = function(v) Config.Aim.MaxDistance = v end },
-    },
-    [2] = {
-        { kind = "toggle", label = "Overlay Active", get = function() return Config.ESP.Enabled end, set = function(v) Config.ESP.Enabled = v end },
-        { kind = "toggle", label = "Ignore Allies", get = function() return Config.ESP.TeamCheck end, set = function(v) Config.ESP.TeamCheck = v end },
-        { kind = "toggle", label = "Friend Green", get = function() return Config.ESP.HighlightFriends end, set = function(v) Config.ESP.HighlightFriends = v end },
-        { kind = "toggle", label = "Sight Color", get = function() return Config.ESP.VisibleCheck end, set = function(v) Config.ESP.VisibleCheck = v end },
-        { kind = "toggle", label = "2D Frame", get = function() return Config.ESP.Box end, set = function(v) Config.ESP.Box = v end },
-        { kind = "toggle", label = "Bones (R15/R6)", get = function() return Config.ESP.Skeleton end, set = function(v) Config.ESP.Skeleton = v end },
-        { kind = "toggle", label = "Player Tag", get = function() return Config.ESP.Name end, set = function(v) Config.ESP.Name = v end },
-        { kind = "toggle", label = "Vitality Bar", get = function() return Config.ESP.Health end, set = function(v) Config.ESP.Health = v end },
-        { kind = "toggle", label = "Range Text", get = function() return Config.ESP.Distance end, set = function(v) Config.ESP.Distance = v end },
-        { kind = "toggle", label = "Equipped Gear", get = function() return Config.ESP.Weapon end, set = function(v) Config.ESP.Weapon = v end },
-        { kind = "slider", label = "Max Range", min = 100, max = 4200, step = 50, get = function() return Config.ESP.MaxDistance end, set = function(v) Config.ESP.MaxDistance = v end },
-    },
-    [3] = {
-        { kind = "toggle", label = "Strip Player FX", get = function() return Config.Optimize.StripPlayerFX end, set = function(v) Config.Optimize.StripPlayerFX = v; ApplyStripPlayerFXAll() end },
-        { kind = "toggle", label = "Cull Far Avatars", get = function() return Config.Optimize.CullFarAvatars end, set = function(v) Config.Optimize.CullFarAvatars = v; if not v and not Config.Optimize.StripPlayerFX then RestoreAvatarFX() end end },
-        { kind = "toggle", label = "Hide NameTags", get = function() return Config.Optimize.HideNameTags end, set = function(v) Config.Optimize.HideNameTags = v; ApplyNameTags(v) end },
-        { kind = "toggle", label = "Hide GroupGlow", get = function() return Config.Optimize.HideGroupGlow end, set = function(v) Config.Optimize.HideGroupGlow = v; ApplyGroupGlow(v) end },
-        { kind = "toggle", label = "Stop FoliageWind", get = function() return Config.Optimize.StopFoliageWind end, set = function(v) Config.Optimize.StopFoliageWind = v; ApplyFoliageWind(v) end },
-        { kind = "toggle", label = "Cull Far Lights", get = function() return Config.Optimize.CullLights end, set = function(v) Config.Optimize.CullLights = v; if not v then RestoreCulledLights() end end },
-        { kind = "toggle", label = "Cull Far Decals", get = function() return Config.Optimize.CullDecals end, set = function(v) Config.Optimize.CullDecals = v; if not v then RestoreCulledDecals() end end },
-        { kind = "toggle", label = "Perf Mesh LOD", get = function() return Config.Optimize.PerfMeshLOD end, set = function(v) Config.Optimize.PerfMeshLOD = v; ApplyMeshLOD(v) end },
-        { kind = "toggle", label = "Disable Shadows", get = function() return Config.Optimize.DisableShadows end, set = function(v) Config.Optimize.DisableShadows = v; ApplyShadows(v) end },
-        { kind = "toggle", label = "Disable PostFX", get = function() return Config.Optimize.DisablePostFX end, set = function(v) Config.Optimize.DisablePostFX = v; ApplyPostFX(v) end },
-        { kind = "toggle", label = "No Reflections", get = function() return Config.Optimize.ReduceReflections end, set = function(v) Config.Optimize.ReduceReflections = v; ApplyReflections(v) end },
-        { kind = "button", label = "Apply Crowd Boost", action = function()
-            Config.Optimize.StripPlayerFX = true
-            Config.Optimize.CullFarAvatars = true
-            Config.Optimize.HideNameTags = true
-            Config.Optimize.HideGroupGlow = true
-            Config.Optimize.StopFoliageWind = true
-            Config.Optimize.CullLights = true
-            Config.Optimize.CullDecals = true
-            Config.Optimize.PerfMeshLOD = true
-            Config.Optimize.DisableShadows = true
-            Config.Optimize.DisablePostFX = true
-            Config.Optimize.ReduceReflections = true
-            ApplyAllOptimizations()
-        end },
-    },
-    [4] = {
-        { kind = "button", label = "Save Settings", action = SaveConfig },
-        { kind = "button", label = "Load Settings", action = LoadConfig },
-        { kind = "button", label = "Unload Script", action = function()
-            if getgenv().DMArenaClient_Unload then
-                getgenv().DMArenaClient_Unload()
-            end
-        end },
-    },
-}
-
-local MAX_ROWS = 12
-local MenuUI = {
-    Bg = CreateDrawing("Square", { Filled = true, Color = Color3.fromRGB(18, 18, 22), Transparency = 0.92, Visible = false, ZIndex = 10 }),
-    Border = CreateDrawing("Square", { Filled = false, Color = Color3.fromRGB(65, 65, 80), Thickness = 1.5, Visible = false, ZIndex = 11 }),
-    Header = CreateDrawing("Square", { Filled = true, Color = Color3.fromRGB(28, 28, 36), Transparency = 1, Visible = false, ZIndex = 11 }),
-    Title = CreateDrawing("Text", { Text = "DM Arena [Home]", Size = 15, Color = Color3.fromRGB(240, 240, 245), Outline = true, Visible = false, ZIndex = 12 }),
-    Tabs = {},
-    Rows = {},
-}
-table.insert(State.MenuDrawings, MenuUI.Bg)
-table.insert(State.MenuDrawings, MenuUI.Border)
-table.insert(State.MenuDrawings, MenuUI.Header)
-table.insert(State.MenuDrawings, MenuUI.Title)
-
-for i = 1, #TAB_NAMES do
-    local tabBg = CreateDrawing("Square", { Filled = true, Transparency = 1, Visible = false, ZIndex = 11 })
-    local tabTxt = CreateDrawing("Text", { Text = TAB_NAMES[i], Size = 13, Center = true, Outline = true, Visible = false, ZIndex = 12 })
-    MenuUI.Tabs[i] = { Bg = tabBg, Text = tabTxt }
-    table.insert(State.MenuDrawings, tabBg)
-    table.insert(State.MenuDrawings, tabTxt)
-end
-
-for i = 1, MAX_ROWS do
-    local rowBg = CreateDrawing("Square", { Filled = true, Color = Color3.fromRGB(26, 26, 32), Transparency = 0.9, Visible = false, ZIndex = 11 })
-    local rowLabel = CreateDrawing("Text", { Size = 13, Color = Color3.fromRGB(225, 225, 232), Outline = true, Visible = false, ZIndex = 13 })
-    local rowVal = CreateDrawing("Text", { Size = 13, Color = Color3.fromRGB(160, 220, 255), Outline = true, Visible = false, ZIndex = 13 })
-    local sliderFill = CreateDrawing("Square", { Filled = true, Color = Color3.fromRGB(70, 140, 255), Transparency = 0.65, Visible = false, ZIndex = 12 })
-    MenuUI.Rows[i] = { Bg = rowBg, Label = rowLabel, Value = rowVal, Fill = sliderFill }
-    table.insert(State.MenuDrawings, rowBg)
-    table.insert(State.MenuDrawings, rowLabel)
-    table.insert(State.MenuDrawings, rowVal)
-    table.insert(State.MenuDrawings, sliderFill)
-end
-
-local function PointInRect(pt, pos, size)
-    return pt.X >= pos.X and pt.X <= pos.X + size.X and pt.Y >= pos.Y and pt.Y <= pos.Y + size.Y
-end
-
-local function RenderMenu()
-    local show = State.MenuOpen and not State.Unloaded
-    MenuUI.Bg.Visible = show
-    MenuUI.Border.Visible = show
-    MenuUI.Header.Visible = show
-    MenuUI.Title.Visible = show
-
-    if not show then
-        for i = 1, #MenuUI.Tabs do
-            MenuUI.Tabs[i].Bg.Visible = false
-            MenuUI.Tabs[i].Text.Visible = false
-        end
-        for i = 1, MAX_ROWS do
-            local r = MenuUI.Rows[i]
-            r.Bg.Visible = false
-            r.Label.Visible = false
-            r.Value.Visible = false
-            r.Fill.Visible = false
-        end
-        return
-    end
-
-    local pos = State.MenuPos
-    local size = State.MenuSize
-    local items = MenuItems[State.ActiveTab] or {}
-    local totalH = 66 + (#items * 28) + 8
-    size = Vector2.new(size.X, totalH)
-    State.MenuSize = size
-
-    MenuUI.Bg.Position = pos
-    MenuUI.Bg.Size = size
-    MenuUI.Border.Position = pos
-    MenuUI.Border.Size = size
-    MenuUI.Header.Position = pos
-    MenuUI.Header.Size = Vector2.new(size.X, 28)
-    MenuUI.Title.Position = pos + Vector2.new(10, 6)
-
-    local tabW = (size.X - 16) / #TAB_NAMES
-    for i = 1, #TAB_NAMES do
-        local t = MenuUI.Tabs[i]
-        local tPos = Vector2.new(pos.X + 8 + (i - 1) * tabW, pos.Y + 32)
-        local tSize = Vector2.new(tabW - 4, 24)
-        local active = (i == State.ActiveTab)
-        t.Bg.Position = tPos
-        t.Bg.Size = tSize
-        t.Bg.Color = active and Color3.fromRGB(55, 110, 210) or Color3.fromRGB(32, 32, 40)
-        t.Bg.Visible = true
-        t.Text.Position = tPos + Vector2.new(tSize.X * 0.5, 5)
-        t.Text.Color = active and Color3.new(1, 1, 1) or Color3.fromRGB(180, 180, 190)
-        t.Text.Visible = true
-    end
-
-    for i = 1, MAX_ROWS do
-        local r = MenuUI.Rows[i]
-        local item = items[i]
-        if not item then
-            r.Bg.Visible = false
-            r.Label.Visible = false
-            r.Value.Visible = false
-            r.Fill.Visible = false
-        else
-            local rPos = Vector2.new(pos.X + 10, pos.Y + 64 + (i - 1) * 28)
-            local rSize = Vector2.new(size.X - 20, 24)
-            r.Bg.Position = rPos
-            r.Bg.Size = rSize
-            r.Bg.Visible = true
-            r.Label.Text = item.label
-            r.Label.Position = rPos + Vector2.new(8, 5)
-            r.Label.Visible = true
-
-            if item.kind == "toggle" then
-                local val = item.get()
-                r.Fill.Visible = false
-                r.Value.Text = val and "[ON]" or "[OFF]"
-                r.Value.Color = val and Color3.fromRGB(90, 255, 130) or Color3.fromRGB(255, 95, 95)
-                r.Value.Position = Vector2.new(rPos.X + rSize.X - 42, rPos.Y + 5)
-                r.Value.Visible = true
-            elseif item.kind == "cycle" then
-                r.Fill.Visible = false
-                r.Value.Text = tostring(item.get())
-                r.Value.Color = Color3.fromRGB(160, 220, 255)
-                r.Value.Position = Vector2.new(rPos.X + rSize.X - 115, rPos.Y + 5)
-                r.Value.Visible = true
-            elseif item.kind == "slider" then
-                local val = item.get()
-                local pct = math.clamp((val - item.min) / (item.max - item.min), 0, 1)
-                r.Fill.Position = rPos
-                r.Fill.Size = Vector2.new(rSize.X * pct, rSize.Y)
-                r.Fill.Visible = true
-                r.Value.Text = tostring(val)
-                r.Value.Color = Color3.new(1, 1, 1)
-                r.Value.Position = Vector2.new(rPos.X + rSize.X - 46, rPos.Y + 5)
-                r.Value.Visible = true
-            elseif item.kind == "button" then
-                r.Fill.Visible = false
-                r.Value.Text = "[RUN]"
-                r.Value.Color = Color3.fromRGB(255, 210, 100)
-                r.Value.Position = Vector2.new(rPos.X + rSize.X - 46, rPos.Y + 5)
-                r.Value.Visible = true
-            end
-        end
-    end
-end
-
-AddConnection(UserInputService.InputBegan, function(input)
-    if input.KeyCode == Enum.KeyCode.Home then
-        State.MenuOpen = not State.MenuOpen
-        return
-    end
-    if not State.MenuOpen or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
-        return
-    end
-
-    local m = UserInputService:GetMouseLocation()
-    local pos = State.MenuPos
-    local size = State.MenuSize
-
-    if PointInRect(m, pos, Vector2.new(size.X, 28)) then
-        State.DraggingMenu = true
-        State.DragOffset = m - pos
-        return
-    end
-
-    local tabW = (size.X - 16) / #TAB_NAMES
-    for i = 1, #TAB_NAMES do
-        local tPos = Vector2.new(pos.X + 8 + (i - 1) * tabW, pos.Y + 32)
-        if PointInRect(m, tPos, Vector2.new(tabW - 4, 24)) then
-            State.ActiveTab = i
-            return
-        end
-    end
-
-    local items = MenuItems[State.ActiveTab] or {}
-    for i, item in ipairs(items) do
-        local rPos = Vector2.new(pos.X + 10, pos.Y + 64 + (i - 1) * 28)
-        local rSize = Vector2.new(size.X - 20, 24)
-        if PointInRect(m, rPos, rSize) then
-            if item.kind == "toggle" then
-                item.set(not item.get())
-            elseif item.kind == "cycle" then
-                item.cycle()
-            elseif item.kind == "button" then
-                item.action()
-            elseif item.kind == "slider" then
-                State.DraggingSlider = { item = item, x = rPos.X, w = rSize.X }
-                local pct = math.clamp((m.X - rPos.X) / rSize.X, 0, 1)
-                local raw = item.min + pct * (item.max - item.min)
-                local snapped = math.clamp(math.floor(raw / item.step + 0.5) * item.step, item.min, item.max)
-                item.set(snapped)
-            end
-            return
-        end
-    end
+local okUI, WindUI = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 end)
 
-AddConnection(UserInputService.InputEnded, function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 then
-        State.DraggingMenu = false
-        State.DraggingSlider = nil
-    end
-end)
+if not okUI or not WindUI then
+    CloseLoader()
+    return
+end
+
+SetLoaderStage("Binding combat modules", 4, 4, 1)
 
 local AssetsFolder = SafeWaitForChild(ReplicatedStorage, "Assets", 5)
 local GunSystemAssets = SafeWaitForChild(AssetsFolder, "GunSystemAssest", 5)
@@ -1284,6 +1082,14 @@ if hookfunction then
     end
 end
 
+local function CreateDrawing(className, props)
+    local obj = Drawing.new(className)
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+    return obj
+end
+
 local FOVCircle = CreateDrawing("Circle", {
     Filled = false,
     Visible = false,
@@ -1342,6 +1148,7 @@ local function CreatePlayerESP(player)
         Name = CreateDrawing("Text", { Visible = false, Center = true, Outline = true, Size = 13, Color = Color3.new(1, 1, 1) }),
         Info = CreateDrawing("Text", { Visible = false, Center = true, Outline = true, Size = 12, Color = Color3.fromRGB(220, 220, 220) }),
         Bones = bones,
+        IsShown = false,
         Char = nil,
         Root = nil,
         Head = nil,
@@ -1354,7 +1161,7 @@ local function CreatePlayerESP(player)
     end
     AddConnection(player.CharacterAdded, function(c)
         if Config.Optimize.StripPlayerFX then
-            task.defer(SetCharacterFXHidden, c, true)
+            task.defer(SetCharacterFXHidden, c, true, false)
         end
         if Config.Optimize.HideNameTags then
             task.defer(ApplyNameTags, true)
@@ -1368,6 +1175,8 @@ local function CreatePlayerESP(player)
 end
 
 local function HidePlayerESP(esp)
+    if not esp.IsShown then return end
+    esp.IsShown = false
     esp.BoxOutline.Visible = false
     esp.Box.Visible = false
     esp.HealthBg.Visible = false
@@ -1404,30 +1213,20 @@ AddConnection(RunService.RenderStepped, function()
     if State.Unloaded or not Camera then return end
 
     local mousePos = UserInputService:GetMouseLocation()
-
-    if State.DraggingMenu then
-        State.MenuPos = mousePos - State.DragOffset
-    elseif State.DraggingSlider then
-        local s = State.DraggingSlider
-        local pct = math.clamp((mousePos.X - s.x) / s.w, 0, 1)
-        local raw = s.item.min + pct * (s.item.max - s.item.min)
-        local snapped = math.clamp(math.floor(raw / s.item.step + 0.5) * s.item.step, s.item.min, s.item.max)
-        s.item.set(snapped)
+    local showFov = Config.Aim.Enabled and Config.Aim.ShowFOV
+    if showFov then
+        FOVCircle.Position = mousePos
+        FOVCircle.Radius = Config.Aim.FOV
+        FOVCircle.Color = Config.Aim.FOVColor
+        FOVCircle.Thickness = Config.Aim.FOVThickness
+        FOVCircle.Transparency = Config.Aim.FOVTransparency
+        FOVCircle.Visible = true
+    elseif FOVCircle.Visible then
+        FOVCircle.Visible = false
     end
-    RenderMenu()
-
-    FOVCircle.Position = mousePos
-    FOVCircle.Radius = Config.Aim.FOV
-    FOVCircle.Color = Config.Aim.FOVColor
-    FOVCircle.Thickness = Config.Aim.FOVThickness
-    FOVCircle.Transparency = Config.Aim.FOVTransparency
-    FOVCircle.Visible = Config.Aim.Enabled and Config.Aim.ShowFOV
 
     local camPos = Camera.CFrame.Position
-    if Config.Optimize.CullLights or Config.Optimize.CullDecals then
-        StepDistanceCull(camPos)
-    end
-    if Config.Optimize.CullFarAvatars then
+    if Config.Optimize.CullFarPlayers then
         StepAvatarCull(camPos)
     end
 
@@ -1469,6 +1268,7 @@ AddConnection(RunService.RenderStepped, function()
             continue
         end
 
+        esp.IsShown = true
         local topVP = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.8, 0))
         local botVP = Camera:WorldToViewportPoint(root.Position - Vector3.new(0, 2.8, 0))
         local height = math.max(botVP.Y - topVP.Y, 6)
@@ -1588,6 +1388,94 @@ if LocalPlayer.Character then
 end
 AddConnection(LocalPlayer.CharacterAdded, BindCharacterWeaponTracker)
 
+CloseLoader()
+
+local Window = WindUI:CreateWindow({
+    Title = "DM Arena",
+    Icon = "crosshair",
+    Author = "Made by WahitonN",
+    Folder = CONFIG_FOLDER,
+    Size = UDim2.fromOffset(540, 420),
+    Transparent = true,
+    Theme = "Dark",
+    ToggleKey = Enum.KeyCode.Home,
+})
+
+pcall(function() Window:SetToggleKey(Enum.KeyCode.Home) end)
+
+local AimTab = Window:Tab({ Title = "Combat", Icon = "crosshair" })
+local ESPTab = Window:Tab({ Title = "Visuals", Icon = "eye" })
+local OptTab = Window:Tab({ Title = "Optimize", Icon = "zap" })
+local SettingsTab = Window:Tab({ Title = "Settings", Icon = "settings" })
+
+AimTab:Toggle({ Title = "Assist Active", Value = Config.Aim.Enabled, Callback = function(v) Config.Aim.Enabled = v end })
+AimTab:Toggle({ Title = "Team Check", Value = Config.Aim.TeamCheck, Callback = function(v) Config.Aim.TeamCheck = v end })
+AimTab:Toggle({ Title = "Ignore Friends", Value = Config.Aim.FriendCheck, Callback = function(v) Config.Aim.FriendCheck = v end })
+AimTab:Toggle({ Title = "Visible Check", Value = Config.Aim.VisibleCheck, Callback = function(v) Config.Aim.VisibleCheck = v end })
+AimTab:Toggle({ Title = "ForceField Check", Value = Config.Aim.ForceFieldCheck, Callback = function(v) Config.Aim.ForceFieldCheck = v end })
+AimTab:Toggle({ Title = "Prediction", Value = Config.Aim.Prediction, Callback = function(v) Config.Aim.Prediction = v end })
+AimTab:Dropdown({
+    Title = "Target Part",
+    Values = { "Head", "UpperTorso", "HumanoidRootPart", "Nearest", "Random" },
+    Value = Config.Aim.TargetPart,
+    Callback = function(v) Config.Aim.TargetPart = v end,
+})
+AimTab:Slider({ Title = "FOV Radius", Step = 5, Value = { Min = 20, Max = 600, Default = Config.Aim.FOV }, Callback = function(v) Config.Aim.FOV = v end })
+AimTab:Toggle({ Title = "Draw Ring", Value = Config.Aim.ShowFOV, Callback = function(v) Config.Aim.ShowFOV = v end })
+AimTab:Slider({ Title = "Max Distance", Step = 50, Value = { Min = 100, Max = 4200, Default = Config.Aim.MaxDistance }, Callback = function(v) Config.Aim.MaxDistance = v end })
+
+ESPTab:Toggle({ Title = "Overlay Active", Value = Config.ESP.Enabled, Callback = function(v) Config.ESP.Enabled = v end })
+ESPTab:Toggle({ Title = "Team Check", Value = Config.ESP.TeamCheck, Callback = function(v) Config.ESP.TeamCheck = v end })
+ESPTab:Toggle({ Title = "Friend Green", Value = Config.ESP.HighlightFriends, Callback = function(v) Config.ESP.HighlightFriends = v end })
+ESPTab:Toggle({ Title = "Visible Check", Value = Config.ESP.VisibleCheck, Callback = function(v) Config.ESP.VisibleCheck = v end })
+ESPTab:Toggle({ Title = "2D Box", Value = Config.ESP.Box, Callback = function(v) Config.ESP.Box = v end })
+ESPTab:Toggle({ Title = "Skeleton (R15/R6)", Value = Config.ESP.Skeleton, Callback = function(v) Config.ESP.Skeleton = v end })
+ESPTab:Toggle({ Title = "Name", Value = Config.ESP.Name, Callback = function(v) Config.ESP.Name = v end })
+ESPTab:Toggle({ Title = "Health Bar & Text", Value = Config.ESP.Health, Callback = function(v) Config.ESP.Health = v end })
+ESPTab:Toggle({ Title = "Distance", Value = Config.ESP.Distance, Callback = function(v) Config.ESP.Distance = v end })
+ESPTab:Toggle({ Title = "Weapon", Value = Config.ESP.Weapon, Callback = function(v) Config.ESP.Weapon = v end })
+ESPTab:Slider({ Title = "Max Distance", Step = 50, Value = { Min = 100, Max = 4200, Default = Config.ESP.MaxDistance }, Callback = function(v) Config.ESP.MaxDistance = v end })
+
+OptTab:Toggle({ Title = "Stop Client FX", Value = Config.Optimize.StopClientFX, Callback = function(v) Config.Optimize.StopClientFX = v; ApplyClientFX(v) end })
+OptTab:Toggle({ Title = "Mute RbxSounds", Value = Config.Optimize.MuteRbxSounds, Callback = function(v) Config.Optimize.MuteRbxSounds = v; ApplyMuteRbxSounds(v) end })
+OptTab:Toggle({ Title = "Cull Far Players", Value = Config.Optimize.CullFarPlayers, Callback = function(v) Config.Optimize.CullFarPlayers = v; if not v and not Config.Optimize.StripPlayerFX then RestoreAvatarFX() end end })
+OptTab:Toggle({ Title = "Strip Player FX", Value = Config.Optimize.StripPlayerFX, Callback = function(v) Config.Optimize.StripPlayerFX = v; ApplyStripPlayerFXAll() end })
+OptTab:Toggle({ Title = "Hide NameTags", Value = Config.Optimize.HideNameTags, Callback = function(v) Config.Optimize.HideNameTags = v; ApplyNameTags(v) end })
+OptTab:Toggle({ Title = "Hide GroupGlow", Value = Config.Optimize.HideGroupGlow, Callback = function(v) Config.Optimize.HideGroupGlow = v; ApplyGroupGlow(v) end })
+OptTab:Toggle({ Title = "Disable Shadows", Value = Config.Optimize.DisableShadows, Callback = function(v) Config.Optimize.DisableShadows = v; ApplyShadows(v) end })
+OptTab:Toggle({ Title = "Disable PostFX", Value = Config.Optimize.DisablePostFX, Callback = function(v) Config.Optimize.DisablePostFX = v; ApplyPostFX(v) end })
+OptTab:Toggle({ Title = "No Reflections", Value = Config.Optimize.ReduceReflections, Callback = function(v) Config.Optimize.ReduceReflections = v; ApplyReflections(v) end })
+OptTab:Toggle({ Title = "Cache Sight Rays", Value = Config.Optimize.ThrottleESPRays, Callback = function(v) Config.Optimize.ThrottleESPRays = v end })
+OptTab:Button({
+    Title = "Apply CPU Boost",
+    Callback = function()
+        Config.Optimize.StopClientFX = true
+        Config.Optimize.MuteRbxSounds = true
+        Config.Optimize.CullFarPlayers = true
+        Config.Optimize.StripPlayerFX = true
+        Config.Optimize.HideNameTags = true
+        Config.Optimize.HideGroupGlow = true
+        Config.Optimize.DisableShadows = true
+        Config.Optimize.DisablePostFX = true
+        Config.Optimize.ReduceReflections = true
+        Config.Optimize.ThrottleESPRays = true
+        ApplyAllOptimizations()
+    end,
+})
+
+SettingsTab:Button({ Title = "Save Config", Callback = SaveConfig })
+SettingsTab:Button({ Title = "Load Config", Callback = LoadConfig })
+SettingsTab:Button({
+    Title = "Unload Client",
+    Callback = function()
+        if getgenv().DMArenaClient_Unload then
+            getgenv().DMArenaClient_Unload()
+        end
+    end,
+})
+
+pcall(function() Window:Open() end)
+
 getgenv().DMArenaClient_Unload = function()
     if State.Unloaded then return end
     State.Unloaded = true
@@ -1600,20 +1488,13 @@ getgenv().DMArenaClient_Unload = function()
     RestoreAvatarFX()
     ApplyNameTags(false)
     ApplyGroupGlow(false)
-    ApplyFoliageWind(false)
-    RestoreCulledLights()
-    RestoreCulledDecals()
+    ApplyClientFX(false)
+    ApplyMuteRbxSounds(false)
     ApplyShadows(false)
-    ApplyMeshLOD(false)
     ApplyPostFX(false)
     ApplyReflections(false)
 
     pcall(function() FOVCircle:Remove() end)
-
-    for _, d in ipairs(State.MenuDrawings) do
-        pcall(function() d:Remove() end)
-    end
-    table.clear(State.MenuDrawings)
 
     for player in pairs(State.ESPObjects) do
         RemovePlayerESP(player)
@@ -1628,5 +1509,6 @@ getgenv().DMArenaClient_Unload = function()
         end
     end
 
+    pcall(function() Window:Destroy() end)
     getgenv().DMArenaClient_Unload = nil
 end
